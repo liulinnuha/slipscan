@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TRUE COST — True cost of a Solana DEX swap</title>
-<meta name="description" content="TRUE COST: a pre-trade true-cost calculator for Solana DEX swaps. See slippage, venue fees, priority fees and failure context before you swap — not after.">
+<title>Slipscan — True cost of a Solana DEX swap</title>
+<meta name="description" content="Slipscan: a pre-trade true-cost calculator for Solana DEX swaps. See slippage, venue fees, priority fees and failure context before you swap — not after.">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -13,14 +13,23 @@
 <header class="site-header">
   <div class="wrap header-inner">
     <div class="brand">
-      <svg class="brand-mark" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="8" fill="none" stroke="#4ade80" stroke-width="2"/><text x="18" y="24" text-anchor="middle" font-size="16" font-weight="700" fill="#4ade80" font-family="monospace">$</text></svg>
+      <svg class="brand-mark" width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
+        <defs>
+          <linearGradient id="brand-grad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#9945FF"/>
+            <stop offset="1" stop-color="#14F195"/>
+          </linearGradient>
+        </defs>
+        <rect width="42" height="42" rx="12" fill="url(#brand-grad)"/>
+        <path d="M27.5 14.5c-1.6-1.9-4-3-6.8-3-3.6 0-6.2 1.8-6.2 4.4 0 5.9 13 2.9 13 8.2 0 2.7-2.8 4.4-6.5 4.4-3 0-5.6-1.2-7.2-3.2" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/>
+      </svg>
       <div>
-        <h1>TRUE COST</h1>
+        <h1>Slipscan</h1>
         <p class="tagline">Your quote says $100 in, $102 out. The real cost is $94 &mdash; and 1 in 4 swaps fail anyway.</p>
       </div>
     </div>
     <nav class="header-nav" aria-label="Main">
-      <a href="#how-it-works">How it works</a>
+      <a href="#calculator">Calculator</a>
       <a href="#receipt">Post-trade receipt</a>
       <a href="#methodology">Methodology</a>
     </nav>
@@ -30,9 +39,22 @@
 
 <main class="wrap">
 
+  <!-- HERO -->
+  <section class="hero" aria-labelledby="hero-heading">
+    <p class="eyebrow">Solana DEX &middot; Pre-trade calculator</p>
+    <h2 id="hero-heading">See what a swap <span class="hero-accent">really</span> costs.</h2>
+    <p class="hero-copy">Quotes hide slippage, venue fees and the fees that only exist on the exact pool you&rsquo;re trading. Slipscan shows the all-in true cost before you swap &mdash; and a receipt for what you actually paid after.</p>
+    <ul class="hero-chips">
+      <li>26 verified venue fees</li>
+      <li>Live GeckoTerminal data</li>
+      <li>No wallet &middot; No key &middot; No account</li>
+    </ul>
+  </section>
+
   <!-- (2) CALCULATOR -->
   <section id="calculator" class="card" aria-labelledby="calc-heading">
-    <h2 id="calc-heading">Calculator</h2>
+    <p class="eyebrow">Step 1</p>
+    <h2 id="calc-heading">Find your pool</h2>
     <p class="section-intro">Pick a pool, enter a trade size, and see the true cost before you swap. Every figure is an estimate unless labelled otherwise.</p>
 
     <form id="calc-form">
@@ -48,7 +70,7 @@
       </div>
 
       <div id="pool-summary" class="pool-summary" hidden>
-        <p><strong id="pool-name">—</strong> <span id="pool-dex" class="pill">—</span></p>
+        <p class="pool-title"><strong id="pool-name">—</strong> <span id="pool-dex" class="pill">—</span></p>
         <dl class="pool-stats">
           <div><dt>Spot price</dt><dd id="pool-price">—</dd></div>
           <div><dt>Reserve (depth)</dt><dd id="pool-reserve">—</dd></div>
@@ -92,20 +114,33 @@
 
   <!-- (3) BREAKDOWN -->
   <section id="breakdown" class="card" aria-labelledby="breakdown-heading">
-    <h2 id="breakdown-heading">Breakdown</h2>
+    <p class="eyebrow">Step 2</p>
+    <h2 id="breakdown-heading">True-cost breakdown</h2>
     <p class="section-intro">Itemised true cost for the selected pool, size and direction. Rows marked <span class="badge-unverified">unverified</span> are waiting on verified fee data — they are shown, never silently filled in.</p>
     <div id="breakdown-empty" class="empty-state">No calculation yet. Search for a pool and press <strong>Calculate true cost</strong>.</div>
     <div id="breakdown-content" hidden>
-      <p class="headline" id="headline">—</p>
-      <table class="breakdown-table">
-        <thead><tr><th scope="col">Item</th><th scope="col">Amount</th><th scope="col">Source</th></tr></thead>
-        <tbody id="breakdown-rows"></tbody>
-      </table>
       <dl class="totals">
-        <div><dt>Total true cost</dt><dd id="total-cost">—</dd></div>
+        <div class="total-hero"><dt>Total true cost</dt><dd id="total-cost">—</dd></div>
         <div><dt>Effective price</dt><dd id="effective-price">—</dd></div>
         <div><dt>You receive (est.)</dt><dd id="you-receive">—</dd></div>
       </dl>
+      <p class="headline" id="headline">—</p>
+      <div id="cost-bar" class="cost-bar" hidden>
+        <div class="cost-bar-track" role="img" aria-label="Composition of the true cost: slippage versus fees">
+          <div class="cost-bar-seg seg-slippage" id="cost-bar-slippage" style="width:0%"></div>
+          <div class="cost-bar-seg seg-fees" id="cost-bar-fees" style="width:0%"></div>
+        </div>
+        <div class="cost-bar-legend">
+          <span><i class="dot dot-slippage"></i>Slippage <b id="cost-legend-slip">—</b></span>
+          <span><i class="dot dot-fees"></i>Fees <b id="cost-legend-fee">—</b></span>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="breakdown-table">
+          <thead><tr><th scope="col">Item</th><th scope="col">Amount</th><th scope="col">Source</th></tr></thead>
+          <tbody id="breakdown-rows"></tbody>
+        </table>
+      </div>
       <p class="hint">Priority-fee note: <span id="priority-note">Priority fees are variable — ceil(compute_unit_price × compute_unit_limit / 1,000,000) lamports, set by you at swap time; 0 when uncongested. Not in the total. Source: Solana docs.</span></p>
       <p class="hint" id="slippage-caveats" hidden></p>
     </div>
@@ -113,50 +148,67 @@
 
   <!-- (4) VENUE COMPARISON -->
   <section id="venues" class="card" aria-labelledby="venues-heading">
+    <p class="eyebrow">Step 3</p>
     <h2 id="venues-heading">Venue comparison</h2>
     <p class="section-intro">Same token, same size — each venue's effective price, depth and 24h volume. The best effective price (after slippage + the venue's applied fee) is highlighted. Venues with unknown depth are listed, never ranked.</p>
     <div id="venues-empty" class="empty-state">No pool selected yet. Pick a pool above to compare its venues (same token, all venues).</div>
-    <table class="data-table" id="venue-table" hidden>
-      <thead><tr><th scope="col">Venue</th><th scope="col">Effective price <span class="unit">(USD)</span></th><th scope="col">Depth <span class="unit">(USD)</span></th><th scope="col">Volume 24h <span class="unit">(USD)</span></th><th scope="col">Pool</th></tr></thead>
-      <tbody id="venue-rows"></tbody>
-    </table>
+    <div class="table-scroll">
+      <table class="data-table" id="venue-table" hidden>
+        <thead><tr><th scope="col">Venue</th><th scope="col">Effective price <span class="unit">(USD)</span></th><th scope="col">Depth <span class="unit">(USD)</span></th><th scope="col">Volume 24h <span class="unit">(USD)</span></th><th scope="col">Pool</th></tr></thead>
+        <tbody id="venue-rows"></tbody>
+      </table>
+    </div>
     <p class="hint" id="venue-note"></p>
   </section>
 
   <!-- (5) WARNINGS -->
   <section id="warnings" class="card" aria-labelledby="warnings-heading">
+    <p class="eyebrow">Step 4</p>
     <h2 id="warnings-heading">Warnings</h2>
     <p class="section-intro">Risks that a plain quote does not show. Each warning names its source; a warning that does not apply to the selected pool stays greyed out, it is never hidden.</p>
     <ul class="warning-list">
       <li class="warning" id="warn-block0" data-state="unknown">
-        <strong>Creation-block fee (Pump.fun)</strong>
-        <span class="warn-state">Not checked yet — select a pool.</span>
-        <span class="warn-body">Applies only to pools created in the Pump.fun creation block. If it applies, an extra 1% fee is charged on buys and sells in that block, on top of the 1.25% curve fee — and it may not appear in quotes. Non-creator wallets only; coins created before the 27 Nov 2026 program upgrade are exempt; the rate may change without notice.</span>
-        <span class="warn-source">Source: pump.fun/docs/fees (verified 7 Dec 2026) — see fees.js, Pump.fun entry.</span>
+        <span class="warn-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 3.5 22 20H2L12 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9.5v4.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17.1" r="1.05" fill="currentColor"/></svg></span>
+        <div class="warn-text">
+          <strong>Creation-block fee (Pump.fun)</strong>
+          <span class="warn-state">Not checked yet — select a pool.</span>
+          <span class="warn-body">Applies only to pools created in the Pump.fun creation block. If it applies, an extra 1% fee is charged on buys and sells in that block, on top of the 1.25% curve fee — and it may not appear in quotes. Non-creator wallets only; coins created before the 27 Nov 2026 program upgrade are exempt; the rate may change without notice.</span>
+          <span class="warn-source">Source: pump.fun/docs/fees (verified 7 Dec 2026) — see fees.js, Pump.fun entry.</span>
+        </div>
       </li>
       <li class="warning" id="warn-raydium" data-state="unknown">
-        <strong>Raydium fee-vault migration (LaunchLab)</strong>
-        <span class="warn-state">Not checked yet — select a pool.</span>
-        <span class="warn-body">Legacy Raydium LaunchLab fee-vault addresses are being retired. A pool still pointing at a legacy vault may fail or route differently after the migration date. This is an address/SDK change, NOT a fee change: fee rates and splits did not change.</span>
-        <span class="warn-source">Source: Raydium changelog 2026-12-07 (verified) — legacy addresses rejected 21 Dec 2026 13:00 UTC; SDK &ge; @raydium-io/raydium-sdk-v2@0.2.88-alpha required. See fees.js, Raydium entry.</span>
+        <span class="warn-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M20 12a8 8 0 1 1-2.34-5.66" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M20 3.5v4h-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <div class="warn-text">
+          <strong>Raydium fee-vault migration (LaunchLab)</strong>
+          <span class="warn-state">Not checked yet — select a pool.</span>
+          <span class="warn-body">Legacy Raydium LaunchLab fee-vault addresses are being retired. A pool still pointing at a legacy vault may fail or route differently after the migration date. This is an address/SDK change, NOT a fee change: fee rates and splits did not change.</span>
+          <span class="warn-source">Source: Raydium changelog 2026-12-07 (verified) — legacy addresses rejected 21 Dec 2026 13:00 UTC; SDK &ge; @raydium-io/raydium-sdk-v2@0.2.88-alpha required. See fees.js, Raydium entry.</span>
+        </div>
       </li>
       <li class="warning" id="warn-sandwich" data-state="unknown">
-        <strong>Sandwich risk</strong>
-        <span class="warn-state">Not checked yet — select a pool.</span>
-        <span class="warn-body">Large trades in thin pools are the easiest sandwich targets. This indicator scores the pool from GeckoTerminal data (depth, hourly trade counts, one-sided flow, recent pumps, pool age). It is a heuristic estimate — a LOW score does not mean safe, and private bundles / Jito activity are invisible to it.</span>
-        <span class="warn-source">Source: GeckoTerminal pool data (reserve, transactions, price changes) — logic in slippage.js (sandwichRisk).</span>
+        <span class="warn-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 3.5 22 20H2L12 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9.5v4.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17.1" r="1.05" fill="currentColor"/></svg></span>
+        <div class="warn-text">
+          <strong>Sandwich risk</strong>
+          <span class="warn-state">Not checked yet — select a pool.</span>
+          <span class="warn-body">Large trades in thin pools are the easiest sandwich targets. This indicator scores the pool from GeckoTerminal data (depth, hourly trade counts, one-sided flow, recent pumps, pool age). It is a heuristic estimate — a LOW score does not mean safe, and private bundles / Jito activity are invisible to it.</span>
+          <span class="warn-source">Source: GeckoTerminal pool data (reserve, transactions, price changes) — logic in slippage.js (sandwichRisk).</span>
+        </div>
       </li>
       <li class="warning" id="warn-failure" data-state="unknown">
-        <strong>Failure-rate context</strong>
-        <span class="warn-state">Not checked yet — select a pool.</span>
-        <span class="warn-body">A material share of Solana transactions fail, most often from slippage. A failed swap still costs its priority fee. Treat any quote as conditional on the transaction landing.</span>
-        <span class="warn-source">Source: Solana network failure-rate context — figure unverified in this build; see Methodology.</span>
+        <span class="warn-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/><path d="M12 11v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.05" fill="currentColor"/></svg></span>
+        <div class="warn-text">
+          <strong>Failure-rate context</strong>
+          <span class="warn-state">Not checked yet — select a pool.</span>
+          <span class="warn-body">A material share of Solana transactions fail, most often from slippage. A failed swap still costs its priority fee. Treat any quote as conditional on the transaction landing.</span>
+          <span class="warn-source">Source: Solana network failure-rate context — figure unverified in this build; see Methodology.</span>
+        </div>
       </li>
     </ul>
   </section>
 
   <!-- (6) POST-TRADE RECEIPT -->
   <section id="receipt" class="card" aria-labelledby="receipt-heading">
+    <p class="eyebrow">Step 5</p>
     <h2 id="receipt-heading">Post-trade receipt</h2>
     <p class="section-intro">Already swapped? Paste the Solana transaction signature and check what you actually paid versus the spot price at the time — including whether you were sandwiched.</p>
     <form id="receipt-form">
@@ -200,7 +252,7 @@
     <ol class="steps">
       <li><strong>Find the pool.</strong> Search by token name/symbol or paste a pool address. Pool price, depth and volume come live from the GeckoTerminal API — no key, no account.</li>
       <li><strong>Enter the trade.</strong> Size in USD, buy or sell, one venue or auto-best.</li>
-      <li><strong>Read the breakdown.</strong> Spot value, slippage estimate, each venue fee, priority-fee note, total true cost and effective price — each row with its source.</li>
+      <li><strong>Read the breakdown.</strong> The big true-cost number up top, the slippage-vs-fees bar, then spot value, slippage estimate, each venue fee, priority-fee note, total true cost and effective price — each row with its source.</li>
       <li><strong>Check the warnings.</strong> Creation-block fees, fee-vault migration, sandwich risk and failure context for that exact pool.</li>
       <li><strong>Verify after the trade.</strong> Paste the transaction signature for a post-trade receipt: actual in/out, fees, and a sandwich verdict.</li>
     </ol>

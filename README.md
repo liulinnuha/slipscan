@@ -1,10 +1,10 @@
-# TRUE COST
+# Slipscan
 
 **Pre-trade true-cost calculator for Solana DEX swaps.**
 
 > Your quote says $100 in, $102 out. The real cost is $94 — and 1 in 4 swaps fail anyway.
 
-TRUE COST shows, before you swap, what a quote leaves out: slippage, venue
+Slipscan shows, before you swap, what a quote leaves out: slippage, venue
 fees, priority fees, and the risks that only apply to that exact pool
 (creation-block fees, fee-vault migration, sandwich risk, failure context).
 After the trade, paste the transaction signature for a post-trade receipt:
@@ -80,7 +80,7 @@ Data: [CoinGecko / GeckoTerminal](https://www.geckoterminal.com/).
 | File | What it is |
 | --- | --- |
 | `index.html` | Page structure: header, calculator, breakdown, venue comparison, warnings, post-trade receipt, how-it-works, methodology footer. |
-| `styles.css` | Dark trading-terminal styling. System fonts + inline SVG only; no external fonts or CDNs. |
+| `styles.css` | Slipscan product styling — dark Solana-ecosystem theme, gradient accents, hero true-cost number, stacked cost bar. System fonts + inline SVG only; no external fonts or CDNs. |
 | `app.js` | UI logic, GeckoTerminal fetching (throttled + cached), breakdown rendering, warnings, receipt wiring, venue comparison. |
 | `fees.js` | **Verified fee table — 26 rows, every value primary-sourced** (venue docs, fee pages, protocol docs) with `verified` / `unverified` status, source links, and resolvers: `resolveVenueFees`, `resolveNetworkRows`, `resolveJupiterRow`, `venueAppliedFeeRate`, `pumpSwapTierRate`, `orcaGuidanceRate`, `jupiterUltraRate`. Conditional fees (creation-block, app-only platform fee, referral, graduation, ATA rent deposit) are shown with their amount but **never added to the total**. Two values stay `null` / unverified by design — the Meteora DBC launch fee and the Orca Adaptive Fee cap — because no primary source confirms them; they are never guessed. |
 | `slippage.js` | **Verified slippage model** (`estimateSlippage`, `deriveReserves`, `buyBase`, `sellBase`, `sandwichRisk`, `rankVenues`). Constant-product estimate from derived reserves (`reserve_in_usd` split 50/50 — the API exposes no on-chain reserves); CLMM pools may slip less, pump.fun curves are rough (±2× on impact plausible). Dead pools (h24 ≤ −99% or reserve < $1) are gated: no slippage number into a rugged pool. |

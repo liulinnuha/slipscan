@@ -1,4 +1,4 @@
-/* TRUE COST — app logic (static site, no build step, no framework).
+/* Slipscan — app logic (static site, no build step, no framework).
  *
  * Data: GeckoTerminal API v2, keyless, fetched directly from the browser:
  *   GET https://api.geckoterminal.com/api/v2/search/pools?query=...&network=solana
@@ -510,6 +510,21 @@
     $("total-cost").textContent = totalCost === null ? "— (cannot total — see rows)" : fmtUsd(totalCost) + " USD (est.)";
     $("effective-price").textContent = effPrice === "—" ? "—" : effPrice + " (est.)";
     $("you-receive").textContent = youReceive === null ? "—" : fmtUsd(youReceive) + " USD (est.)";
+    // Stacked cost bar: slippage vs in-total fees as shares of the total
+    // true cost. Widths only — amounts and the total are computed above,
+    // unchanged. Hidden whenever no total can be computed.
+    var costBar = $("cost-bar");
+    if (computable && totalCost > 0) {
+      var slipUsd = opts.slippage.slippageUsd || 0;
+      var feeUsd = feeTotal;
+      $("cost-bar-slippage").style.width = Math.max(0, Math.min(100, slipUsd / totalCost * 100)) + "%";
+      $("cost-bar-fees").style.width = Math.max(0, Math.min(100, feeUsd / totalCost * 100)) + "%";
+      $("cost-legend-slip").textContent = fmtUsd(slipUsd) + " (" + fmtPct(slipUsd / totalCost * 100) + ")";
+      $("cost-legend-fee").textContent = fmtUsd(feeUsd) + " (" + fmtPct(feeUsd / totalCost * 100) + ")";
+      costBar.hidden = false;
+    } else {
+      costBar.hidden = true;
+    }
     if (opts.slippage.caveats) {
       $("slippage-caveats").textContent = "Slippage method: " + opts.slippage.method + ". " + opts.slippage.caveats;
       $("slippage-caveats").hidden = false;
