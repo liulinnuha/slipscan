@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TRUE COST — True cost of a Solana DEX swap</title>
+<meta name="description" content="TRUE COST: a pre-trade true-cost calculator for Solana DEX swaps. See slippage, venue fees, priority fees and failure context before you swap — not after.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#calculator">Skip to calculator</a>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <div class="brand">
+      <svg class="brand-mark" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="8" fill="none" stroke="#4ade80" stroke-width="2"/><text x="18" y="24" text-anchor="middle" font-size="16" font-weight="700" fill="#4ade80" font-family="monospace">$</text></svg>
+      <div>
+        <h1>TRUE COST</h1>
+        <p class="tagline">Your quote says $100 in, $102 out. The real cost is $94 &mdash; and 1 in 4 swaps fail anyway.</p>
+      </div>
+    </div>
+    <nav class="header-nav" aria-label="Main">
+      <a href="#how-it-works">How it works</a>
+      <a href="#receipt">Post-trade receipt</a>
+      <a href="#methodology">Methodology</a>
+    </nav>
+  </div>
+  <p class="attribution wrap">Data: <a href="https://www.geckoterminal.com/" target="_blank" rel="noopener">CoinGecko / GeckoTerminal</a> (free, keyless API) &middot; Solana on-chain data via public RPC. No wallet connection. No trades are executed here.</p>
+</header>
+
+<main class="wrap">
+
+  <!-- (2) CALCULATOR -->
+  <section id="calculator" class="card" aria-labelledby="calc-heading">
+    <h2 id="calc-heading">Calculator</h2>
+    <p class="section-intro">Pick a pool, enter a trade size, and see the true cost before you swap. Every figure is an estimate unless labelled otherwise.</p>
+
+    <form id="calc-form">
+      <div class="field">
+        <label for="token-search">Token / pool</label>
+        <div class="search-row">
+          <input id="token-search" type="search" placeholder="Search token name or symbol, e.g. BONK" autocomplete="off" aria-describedby="search-hint">
+          <button type="button" id="search-btn" class="btn btn-secondary">Search</button>
+        </div>
+        <p id="search-hint" class="hint">Or paste a Solana pool address below. Search uses the GeckoTerminal search endpoint.</p>
+        <input id="pool-address" type="text" placeholder="Pool address (Solana)" spellcheck="false" autocomplete="off" aria-label="Pool address">
+        <ul id="search-results" class="search-results" aria-live="polite"></ul>
+      </div>
+
+      <div id="pool-summary" class="pool-summary" hidden>
+        <p><strong id="pool-name">—</strong> <span id="pool-dex" class="pill">—</span></p>
+        <dl class="pool-stats">
+          <div><dt>Spot price</dt><dd id="pool-price">—</dd></div>
+          <div><dt>Reserve (depth)</dt><dd id="pool-reserve">—</dd></div>
+          <div><dt>Volume (24h)</dt><dd id="pool-volume">—</dd></div>
+          <div><dt>Price change (24h)</dt><dd id="pool-change">—</dd></div>
+        </dl>
+        <p class="hint">Pool data: <a id="pool-source-link" href="https://www.geckoterminal.com/" target="_blank" rel="noopener">GeckoTerminal</a></p>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="trade-size">Trade size <span class="unit">(USD)</span></label>
+          <input id="trade-size" type="number" min="0" step="any" inputmode="decimal" placeholder="100" aria-describedby="size-hint">
+          <p id="size-hint" class="hint">Amount you intend to swap, in USD.</p>
+        </div>
+        <div class="field">
+          <label for="direction">Direction</label>
+          <select id="direction">
+            <option value="buy">Buy (quote &rarr; token)</option>
+            <option value="sell">Sell (token &rarr; quote)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="venue">Venue</label>
+          <select id="venue">
+            <option value="auto">Auto — best by effective price</option>
+            <option value="pump-fun">Pump.fun</option>
+            <option value="pumpswap">PumpSwap</option>
+            <option value="raydium">Raydium</option>
+            <option value="orca">Orca</option>
+            <option value="meteora">Meteora</option>
+          </select>
+          <p class="hint">Auto compares the venues listed below for the same token and size.</p>
+        </div>
+      </div>
+
+      <button type="submit" id="calc-btn" class="btn btn-primary">Calculate true cost</button>
+      <p id="calc-status" class="status" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <!-- (3) BREAKDOWN -->
+  <section id="breakdown" class="card" aria-labelledby="breakdown-heading">
+    <h2 id="breakdown-heading">Breakdown</h2>
+    <p class="section-intro">Itemised true cost for the selected pool, size and direction. Rows marked <span class="badge-unverified">unverified</span> are waiting on verified fee data — they are shown, never silently filled in.</p>
+    <div id="breakdown-empty" class="empty-state">No calculation yet. Search for a pool and press <strong>Calculate true cost</strong>.</div>
+    <div id="breakdown-content" hidden>
+      <p class="headline" id="headline">—</p>
+      <table class="breakdown-table">
+        <thead><tr><th scope="col">Item</th><th scope="col">Amount</th><th scope="col">Source</th></tr></thead>
+        <tbody id="breakdown-rows"></tbody>
+      </table>
+      <dl class="totals">
+        <div><dt>Total true cost</dt><dd id="total-cost">—</dd></div>
+        <div><dt>Effective price</dt><dd id="effective-price">—</dd></div>
+        <div><dt>You receive (est.)</dt><dd id="you-receive">—</dd></div>
+      </dl>
+      <p class="hint">Priority-fee note: <span id="priority-note">Priority fees are variable — ceil(compute_unit_price × compute_unit_limit / 1,000,000) lamports, set by you at swap time; 0 when uncongested. Not in the total. Source: Solana docs.</span></p>
+      <p class="hint" id="slippage-caveats" hidden></p>
+    </div>
+  </section>
+
+  <!-- (4) VENUE COMPARISON -->
+  <section id="venues" class="card" aria-labelledby="venues-heading">
+    <h2 id="venues-heading">Venue comparison</h2>
+    <p class="section-intro">Same token, same size — each venue's effective price, depth and 24h volume. The best effective price (after slippage + the venue's applied fee) is highlighted. Venues with unknown depth are listed, never ranked.</p>
+    <div id="venues-empty" class="empty-state">No pool selected yet. Pick a pool above to compare its venues (same token, all venues).</div>
+    <table class="data-table" id="venue-table" hidden>
+      <thead><tr><th scope="col">Venue</th><th scope="col">Effective price <span class="unit">(USD)</span></th><th scope="col">Depth <span class="unit">(USD)</span></th><th scope="col">Volume 24h <span class="unit">(USD)</span></th><th scope="col">Pool</th></tr></thead>
+      <tbody id="venue-rows"></tbody>
+    </table>
+    <p class="hint" id="venue-note"></p>
+  </section>
+
+  <!-- (5) WARNINGS -->
+  <section id="warnings" class="card" aria-labelledby="warnings-heading">
+    <h2 id="warnings-heading">Warnings</h2>
+    <p class="section-intro">Risks that a plain quote does not show. Each warning names its source; a warning that does not apply to the selected pool stays greyed out, it is never hidden.</p>
+    <ul class="warning-list">
+      <li class="warning" id="warn-block0" data-state="unknown">
+        <strong>Creation-block fee (Pump.fun)</strong>
+        <span class="warn-state">Not checked yet — select a pool.</span>
+        <span class="warn-body">Applies only to pools created in the Pump.fun creation block. If it applies, an extra 1% fee is charged on buys and sells in that block, on top of the 1.25% curve fee — and it may not appear in quotes. Non-creator wallets only; coins created before the 27 Nov 2026 program upgrade are exempt; the rate may change without notice.</span>
+        <span class="warn-source">Source: pump.fun/docs/fees (verified 7 Dec 2026) — see fees.js, Pump.fun entry.</span>
+      </li>
+      <li class="warning" id="warn-raydium" data-state="unknown">
+        <strong>Raydium fee-vault migration (LaunchLab)</strong>
+        <span class="warn-state">Not checked yet — select a pool.</span>
+        <span class="warn-body">Legacy Raydium LaunchLab fee-vault addresses are being retired. A pool still pointing at a legacy vault may fail or route differently after the migration date. This is an address/SDK change, NOT a fee change: fee rates and splits did not change.</span>
+        <span class="warn-source">Source: Raydium changelog 2026-12-07 (verified) — legacy addresses rejected 21 Dec 2026 13:00 UTC; SDK &ge; @raydium-io/raydium-sdk-v2@0.2.88-alpha required. See fees.js, Raydium entry.</span>
+      </li>
+      <li class="warning" id="warn-sandwich" data-state="unknown">
+        <strong>Sandwich risk</strong>
+        <span class="warn-state">Not checked yet — select a pool.</span>
+        <span class="warn-body">Large trades in thin pools are the easiest sandwich targets. This indicator scores the pool from GeckoTerminal data (depth, hourly trade counts, one-sided flow, recent pumps, pool age). It is a heuristic estimate — a LOW score does not mean safe, and private bundles / Jito activity are invisible to it.</span>
+        <span class="warn-source">Source: GeckoTerminal pool data (reserve, transactions, price changes) — logic in slippage.js (sandwichRisk).</span>
+      </li>
+      <li class="warning" id="warn-failure" data-state="unknown">
+        <strong>Failure-rate context</strong>
+        <span class="warn-state">Not checked yet — select a pool.</span>
+        <span class="warn-body">A material share of Solana transactions fail, most often from slippage. A failed swap still costs its priority fee. Treat any quote as conditional on the transaction landing.</span>
+        <span class="warn-source">Source: Solana network failure-rate context — figure unverified in this build; see Methodology.</span>
+      </li>
+    </ul>
+  </section>
+
+  <!-- (6) POST-TRADE RECEIPT -->
+  <section id="receipt" class="card" aria-labelledby="receipt-heading">
+    <h2 id="receipt-heading">Post-trade receipt</h2>
+    <p class="section-intro">Already swapped? Paste the Solana transaction signature and check what you actually paid versus the spot price at the time — including whether you were sandwiched.</p>
+    <form id="receipt-form">
+      <div class="field">
+        <label for="tx-signature">Transaction signature</label>
+        <input id="tx-signature" type="text" placeholder="Paste a Solana transaction signature" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="receipt-expected-out">Expected output <span class="unit">(optional)</span></label>
+          <input id="receipt-expected-out" type="number" min="0" step="any" inputmode="decimal" placeholder="e.g. 12000000" aria-describedby="expected-hint">
+          <p id="expected-hint" class="hint">What your quote said you would receive, in output tokens. Needed for a true "vs quoted" check — no quote exists on-chain.</p>
+        </div>
+        <div class="field">
+          <label for="receipt-rpc-url">Custom RPC URL <span class="unit">(optional)</span></label>
+          <input id="receipt-rpc-url" type="text" placeholder="https://api.mainnet-beta.solana.com (default)" spellcheck="false" autocomplete="off" aria-describedby="rpc-hint">
+          <p id="rpc-hint" class="hint">Your own RPC endpoint if the public one is rate-limited. A key in this URL stays in your browser — never paste a keyed RPC you would not want exposed.</p>
+        </div>
+      </div>
+      <button type="submit" id="receipt-btn" class="btn btn-secondary">Fetch receipt</button>
+      <p id="receipt-status" class="status" role="status" aria-live="polite"></p>
+    </form>
+    <div id="receipt-result" class="receipt-result" hidden>
+      <dl>
+        <div><dt>Actual in</dt><dd id="receipt-in">—</dd></div>
+        <div><dt>Actual out</dt><dd id="receipt-out">—</dd></div>
+        <div><dt>Fees paid</dt><dd id="receipt-fees">—</dd></div>
+        <div><dt>Effective price vs spot at tx time</dt><dd id="receipt-vs-spot">—</dd></div>
+        <div><dt>Effective price vs adjacent trades</dt><dd id="receipt-vs-adjacent">—</dd></div>
+        <div><dt>Vs quoted</dt><dd id="receipt-vs-quoted">—</dd></div>
+        <div><dt>Other SOL out (unlabelled)</dt><dd id="receipt-other-out">—</dd></div>
+        <div><dt>Sandwich verdict</dt><dd id="receipt-sandwich">—</dd></div>
+      </dl>
+      <p class="hint" id="receipt-limitations"></p>
+    </div>
+  </section>
+
+  <!-- How it works -->
+  <section id="how-it-works" class="card" aria-labelledby="how-heading">
+    <h2 id="how-heading">How it works</h2>
+    <ol class="steps">
+      <li><strong>Find the pool.</strong> Search by token name/symbol or paste a pool address. Pool price, depth and volume come live from the GeckoTerminal API — no key, no account.</li>
+      <li><strong>Enter the trade.</strong> Size in USD, buy or sell, one venue or auto-best.</li>
+      <li><strong>Read the breakdown.</strong> Spot value, slippage estimate, each venue fee, priority-fee note, total true cost and effective price — each row with its source.</li>
+      <li><strong>Check the warnings.</strong> Creation-block fees, fee-vault migration, sandwich risk and failure context for that exact pool.</li>
+      <li><strong>Verify after the trade.</strong> Paste the transaction signature for a post-trade receipt: actual in/out, fees, and a sandwich verdict.</li>
+    </ol>
+  </section>
+
+</main>
+
+<!-- (7) METHODOLOGY & SOURCES FOOTER -->
+<footer id="methodology" class="site-footer">
+  <div class="wrap">
+    <h2>Methodology &amp; sources</h2>
+    <h3>Fees and assumptions</h3>
+    <p>Every fee the calculator can show is listed below, with its source. A fee with no verified value is shown as <span class="badge-unverified">unverified</span> in the breakdown — never guessed.</p>
+    <ul id="methodology-fees" class="methodology-fees"></ul>
+    <h3>How the numbers are produced</h3>
+    <ul>
+      <li>Pool price, reserve (depth) and 24h volume: <a href="https://api.geckoterminal.com/api/v2" target="_blank" rel="noopener">GeckoTerminal API v2</a> (<code>api.geckoterminal.com/api/v2</code>), fetched directly from your browser, throttled to about one request per second, with a short in-memory cache. See <code>app.js</code> (<code>fetchJSON</code> / <code>cachedFetch</code>).</li>
+      <li>Slippage estimate: <code>slippage.js</code> — <code>estimateSlippage()</code>. <strong>Verified 2026-12-08 against live pools.</strong> Constant-product math on reserves derived from GeckoTerminal <code>reserve_in_usd</code> (50/50 split assumption — the API exposes no token reserve amounts). Concentrated-liquidity pools (Orca Whirlpools, Raydium CLMM, Meteora DLMM) may slip less than shown; pump.fun bonding-curve numbers are rough (±2× on impact is plausible). A pool whose price is down ~100% in 24h is gated as dead — no slippage number is shown for it.</li>
+      <li>Post-trade receipt: <code>receipt.js</code> — <code>fetchReceipt()</code>. <strong>Verified 2026-12-08 on a real transaction.</strong> Reads the transaction from the public Solana RPC (<code>getTransaction</code>, <code>maxSupportedTransactionVersion: 1</code>), reconstructs net in/out from payer token-balance deltas (with an instruction scan for the wSOL wrap trap), compares the realised price against the 1-min candle and the adjacent trades in the same pool, and runs a heuristic sandwich check. No original quote exists on-chain: "vs quoted" needs the expected output pasted by the user.</li>
+      <li>Solana data: public Solana RPC, read-only. This tool never connects a wallet and never submits a transaction.</li>
+    </ul>
+    <h3>What this tool does NOT know</h3>
+    <ul>
+      <li>Live priority fees at the moment you actually swap (they move with congestion) — the formula is shown, the amount is yours to set.</li>
+      <li>Whether your transaction will land — failed swaps still cost fees.</li>
+      <li>MEV/sandwich activity beyond what pool depth and transaction counts imply — private bundles and Jito activity are invisible.</li>
+      <li>Any fee a venue charges that is not in the verified fee config — and two values are still unverified, so they are never used: the Meteora DBC launch fee and the Orca Adaptive Fee cap.</li>
+      <li>Your original quote — nothing on-chain records what the wallet showed before you clicked swap.</li>
+    </ul>
+    <p class="disclaimer"><strong>Estimates, not guarantees.</strong> All figures on this page are estimates based on public pool data at the time of the query and the fee config in <code>fees.js</code>. Actual execution prices, fees and outcomes can differ. Do your own research; this is not financial advice.</p>
+    <p class="attribution">Data: <a href="https://www.geckoterminal.com/" target="_blank" rel="noopener">CoinGecko / GeckoTerminal</a>. Built for the Long Tail hackathon (CoinGecko &times; Superteam), Trading track. Source code: see the project README.</p>
+  </div>
+</footer>
+
+<script src="fees.js"></script>
+<script src="slippage.js"></script>
+<script src="receipt.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
