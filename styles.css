@@ -50,7 +50,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.wrap { max-width: 980px; margin: 0 auto; padding: 0 20px; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 0 20px; }
 
 a { color: var(--link); text-decoration: none; }
 a:hover, a:focus-visible { text-decoration: underline; }
@@ -350,4 +350,157 @@ tr.best-row td {
   .breakdown-table .fee-source { display: block; margin-top: 2px; }
   table { font-size: 0.88rem; }
   .btn-primary { width: 100%; }
+}
+
+/* ---- Multi-view shell (rework 2026-12-09) ---- */
+.view { display: none; }
+.view.active { display: block; }
+.header-nav a.active {
+  color: var(--text); background: rgba(20, 241, 149, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(20, 241, 149, 0.35);
+}
+
+/* ---- Market strip ---- */
+.market-strip {
+  display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: baseline;
+  padding-top: 10px; padding-bottom: 12px;
+  font-size: 0.9rem; color: var(--muted);
+}
+.strip-item b { font-family: var(--mono); font-weight: 700; color: var(--text); }
+.strip-item b.up { color: var(--accent); }
+.strip-item b.down { color: var(--danger); }
+.strip-label { color: var(--faint); font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.strip-src { margin-left: auto; color: var(--faint); font-size: 0.82rem; }
+
+/* ---- Terminal layout: feed | chart | trade (desktop) ---- */
+.calc-layout {
+  display: grid; gap: 20px;
+  grid-template-columns: 1fr;
+}
+#calc-form { display: contents; }
+.col-feed { grid-area: feed; }
+.col-chart { grid-area: chart; }
+.col-trade { grid-area: trade; }
+.col-breakdown { grid-area: breakdown; }
+.col-warnings { grid-area: warnings; }
+@media (min-width: 1024px) {
+  .calc-layout {
+    /* Centre column must leave the chart real width: at a 1024px
+       viewport the shell is 984px, so 260 + 280 side columns leave
+       404px centre (348px chart) instead of the old 280px / 0px chart.
+       Breakdown + risks span the full width below the terminal row. */
+    grid-template-columns: 260px minmax(0, 1fr) 280px;
+    grid-template-areas:
+      "feed chart trade"
+      "breakdown breakdown breakdown"
+      "warnings warnings warnings";
+    align-items: start;
+  }
+  .calc-layout .card { margin-bottom: 0; }
+  /* Full-width risks read better in two columns. */
+  .col-warnings .warning-list { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 1023px) {
+  .calc-layout .card { margin-bottom: 20px; }
+}
+.card-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.card-head h2 { margin: 0; }
+
+/* ---- Window tabs / size presets ---- */
+.window-tabs { display: flex; gap: 4px; margin: 4px 0 10px; }
+.window-tabs button {
+  font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer;
+  background: transparent; color: var(--muted);
+  border: 1px solid var(--card-border-strong); border-radius: 999px; padding: 5px 12px;
+}
+.window-tabs button:hover { color: var(--text); border-color: var(--accent); }
+.window-tabs button.active { background: var(--accent-dim); color: var(--accent); border-color: rgba(20, 241, 149, 0.4); }
+.size-presets { display: flex; gap: 6px; margin-top: 8px; }
+.size-presets button {
+  font: inherit; font-size: 0.85rem; font-weight: 700; cursor: pointer;
+  background: rgba(255, 255, 255, 0.04); color: var(--muted);
+  border: 1px solid var(--card-border-strong); border-radius: 8px; padding: 6px 12px;
+}
+.size-presets button:hover { color: var(--text); border-color: var(--accent); }
+
+/* ---- Rich pool rows (row = decision unit) ---- */
+.search-results button { padding: 12px 10px; }
+.result-top { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.result-name { font-weight: 700; overflow-wrap: anywhere; }
+.result-venue {
+  flex: none; font-family: var(--mono); font-size: 0.74rem; font-weight: 700;
+  color: var(--accent); background: var(--accent-dim);
+  border: 1px solid rgba(20, 241, 149, 0.3); border-radius: 999px; padding: 2px 9px;
+}
+.result-grid {
+  display: grid; gap: 6px 10px; margin-top: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+}
+.result-cell { display: flex; flex-direction: column; min-width: 0; }
+.result-k { color: var(--faint); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+.result-v { font-family: var(--mono); font-size: 0.9rem; font-weight: 600; overflow-wrap: anywhere; }
+.chg-up { color: var(--accent); }
+.chg-down { color: var(--danger); }
+
+/* ---- Chart + stats split ---- */
+/* Stats sit BELOW the chart, never beside it: a side stats column
+   inside the terminal centre column starved the chart to 0px wide
+   at every desktop width. Pool stats use the base auto-fit grid. */
+.chart-wrap { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.chart-main { min-width: 0; }
+#price-chart { width: 100%; display: block; }
+.chart-status { color: var(--muted); font-size: 0.9rem; margin: 10px 0 0; }
+.chart-status.error { color: var(--danger); }
+.chart-wrap .pool-summary { border-top: 0; margin-top: 0; padding-top: 0; }
+
+/* ---- Venues view ---- */
+.venue-controls { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: flex-end; margin-bottom: 16px; }
+.venue-controls .field { flex: 1 1 160px; margin-bottom: 0; }
+.venue-controls .btn { flex: none; margin-top: 8px; }
+#venue-table { min-width: 680px; }
+#venue-table th[data-sort] { cursor: pointer; user-select: none; }
+#venue-table th[data-sort]:hover { color: var(--text); }
+#venue-table th[aria-sort="ascending"]::after { content: " ↑"; }
+#venue-table th[aria-sort="descending"]::after { content: " ↓"; }
+.data-table td:nth-child(5) { font-family: var(--mono); font-size: 0.88rem; white-space: nowrap; }
+.data-table th:nth-child(5) { text-align: left; }
+
+/* ---- Fee reference table ---- */
+/* Fixed layout with capped columns: auto layout let the nowrap Value
+   column take 724px and squeezed Applies prose to 185px, blowing the
+   table to 1317px inside a 940px card. Fixed widths keep it inside
+   the card with no horizontal scroll at desktop widths. */
+.table-scroll table.fee-table { min-width: 0; }
+.fee-table { table-layout: fixed; width: 100%; font-size: 0.88rem; line-height: 1.5; }
+.fee-table th, .fee-table td { padding: 9px 10px; }
+.fee-table th:nth-child(1), .fee-table td:nth-child(1) { width: 10%; }
+.fee-table th:nth-child(2), .fee-table td:nth-child(2) { width: 15%; }
+.fee-table th:nth-child(3), .fee-table td:nth-child(3) { width: 12%; }
+.fee-table th:nth-child(4), .fee-table td:nth-child(4) { width: 40%; }
+.fee-table th:nth-child(5), .fee-table td:nth-child(5) { width: 12%; }
+.fee-table th:nth-child(6), .fee-table td:nth-child(6) { width: 11%; }
+.fee-table td:nth-child(3) { font-family: var(--mono); font-weight: 600; overflow-wrap: break-word; }
+.fee-table td:nth-child(4) { color: var(--muted); font-size: 0.88rem; }
+.fee-table td:nth-child(5) { font-size: 0.88rem; overflow-wrap: break-word; }
+tr.fee-group td {
+  background: rgba(153, 69, 255, 0.12); color: var(--text);
+  font-weight: 800; font-size: 0.9rem; letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--card-border-strong);
+}
+
+/* ---- Slim footer ---- */
+.site-footer { padding: 22px 0 30px; }
+.site-footer p { margin: 0; font-size: 0.9rem; }
+
+/* ---- Mobile ---- */
+@media (max-width: 600px) {
+  .header-nav { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; max-width: 100%; }
+  .header-nav a { flex: none; }
+  .market-strip { gap: 4px 14px; }
+  .strip-src { margin-left: 0; }
+  .hero { padding-top: 28px; }
+  .venue-controls .btn { width: 100%; }
+  /* Fees table keeps its old internal-scroll floor on phones instead
+     of squeezing the fixed columns into 326px. */
+  .table-scroll table.fee-table { min-width: 720px; }
 }

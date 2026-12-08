@@ -10,6 +10,11 @@ fees, priority fees, and the risks that only apply to that exact pool
 After the trade, paste the transaction signature for a post-trade receipt:
 what you actually paid versus the spot price at the time.
 
+Four views, hash-routed — Calculator (`#/calculator`), Venues
+(`#/venues`), Receipt (`#/receipt`), Fees (`#/fees`). The Calculator is a
+terminal layout: pool search left, price chart centre, trade panel right,
+true-cost breakdown and risk flags below. Deep links and back/forward work.
+
 Built for the **Long Tail hackathon (CoinGecko × Superteam), Trading &
 Financial Markets track**.
 
@@ -29,16 +34,19 @@ python3 -m http.server 8000
 # 3. Open http://localhost:8000 in a browser
 ```
 
-That is all. `index.html` + `styles.css` + `app.js` + `fees.js` +
-`slippage.js` + `receipt.js` are loaded as plain files; there is nothing to
-install and nothing to configure. The page works offline except for the live
-pool data, which is fetched from the GeckoTerminal API (see below).
+That is all. `index.html` + `styles.css` + `app.js` + `chart.js` +
+`router.js` + `fees.js` + `slippage.js` + `receipt.js` are loaded as plain
+files; there is nothing to install and nothing to configure. The page works
+offline except for the live data, which is fetched from the GeckoTerminal
+and CoinGecko APIs (see below).
 
 ## How CoinGecko API is used
 
-All pool data comes from the **free, keyless GeckoTerminal API v2**
-(`https://api.geckoterminal.com/api/v2`), fetched directly from the browser
-with `fetch()` — no proxy, no server, no key:
+Two CoinGecko products, both free and keyless, fetched directly from the
+browser with `fetch()` — no proxy, no server, no key:
+
+**GeckoTerminal API v2** (`https://api.geckoterminal.com/api/v2`) — all
+onchain pool data:
 
 - `GET /search/pools?query=<token>&network=solana` — find pools by token
   name or symbol.
@@ -50,9 +58,26 @@ with `fetch()` — no proxy, no server, no key:
   either order; search results are never ranked, so same-name impostor
   tokens can't win the comparison).
 - `GET /networks/solana/pools/<pool-address>/ohlcv/minute` and
-  `/networks/solana/tokens/<mint>/info` + `/networks/solana/pools/<pool-address>/trades`
-  — the post-trade receipt's spot price at tx time and the adjacent-trade
-  sandwich check.
+  `/ohlcv/hour` — the price chart (plain canvas, 1H/4H/24H) and the
+  post-trade receipt's spot price at tx time.
+- `GET /networks/solana/tokens/<mint>/info` + `/networks/solana/pools/<pool-address>/trades`
+  — the post-trade receipt's adjacent-trade sandwich check.
+
+**CoinGecko public API v3** — market data for the header strip:
+
+- `GET /simple/price?ids=solana&vs_currencies=usd&include_24hr_change=true`
+  — SOL price + 24h change, refreshed about once a minute. No clean
+  GeckoTerminal endpoint exists for total Solana DEX 24h volume, so the
+  strip omits it rather than showing a partial sum.
+- **Proxy first on Vercel, keyless fallback elsewhere.** The client calls
+  the same-origin proxy `GET /api/coingecko/<upstream-path>?<query>`; if
+  it 404s or fails to connect (no proxy on this host), the client uses
+  the public keyless endpoint above directly for the rest of the session.
+  The proxy is a serverless function in `api/coingecko/[...slug].js` that forwards to
+  `https://pro-api.coingecko.com/api/v3/<upstream-path>?<query>` with
+  header `x-cg-pro-api-key` read from the `COINGECKO_API_KEY`
+  environment variable. The key lives server-side only — the client
+  never contains it, and the deployed site needs no other setup.
 
 Requests are throttled to about one per second with a short (30 s)
 in-memory cache (`app.js`: `throttledFetch` / `cachedFetch`). If the API is
@@ -79,10 +104,12 @@ Data: [CoinGecko / GeckoTerminal](https://www.geckoterminal.com/).
 
 | File | What it is |
 | --- | --- |
-| `index.html` | Page structure: header, calculator, breakdown, venue comparison, warnings, post-trade receipt, how-it-works, methodology footer. |
-| `styles.css` | Slipscan product styling — dark Solana-ecosystem theme, gradient accents, hero true-cost number, stacked cost bar. System fonts + inline SVG only; no external fonts or CDNs. |
-| `app.js` | UI logic, GeckoTerminal fetching (throttled + cached), breakdown rendering, warnings, receipt wiring, venue comparison. |
-| `fees.js` | **Verified fee table — 26 rows, every value primary-sourced** (venue docs, fee pages, protocol docs) with `verified` / `unverified` status, source links, and resolvers: `resolveVenueFees`, `resolveNetworkRows`, `resolveJupiterRow`, `venueAppliedFeeRate`, `pumpSwapTierRate`, `orcaGuidanceRate`, `jupiterUltraRate`. Conditional fees (creation-block, app-only platform fee, referral, graduation, ATA rent deposit) are shown with their amount but **never added to the total**. Two values stay `null` / unverified by design — the Meteora DBC launch fee and the Orca Adaptive Fee cap — because no primary source confirms them; they are never guessed. |
+| `index.html` | Page structure: header + market strip, four hash-routed views (Calculator, Venues, Receipt, Fees). |
+| `styles.css` | Slipscan product styling — dark Solana-ecosystem theme, gradient accents, terminal layout, hero true-cost number, stacked cost bar. System fonts + inline SVG only; no external fonts or CDNs. |
+| `app.js` | UI logic, GeckoTerminal + CoinGecko v3 fetching (throttled + cached), breakdown rendering, warnings, receipt wiring, venue comparison, market strip. |
+| `chart.js` | Plain-canvas price chart from GeckoTerminal OHLCV (1H/4H/24H, current-price line). No chart library. |
+| `router.js` | Hash routing (`#/calculator`, `#/venues`, `#/receipt`, `#/fees`), nav state, back/forward. |
+| `fees.js` | **Verified fee table — 25 rows, every value primary-sourced** (venue docs, fee pages, protocol docs) with `verified` / `unverified` status, source links, and resolvers: `resolveVenueFees`, `resolveNetworkRows`, `resolveJupiterRow`, `venueAppliedFeeRate`, `pumpSwapTierRate`, `orcaGuidanceRate`, `jupiterUltraRate`. Conditional fees (creation-block, app-only platform fee, referral, graduation, ATA rent deposit) are shown with their amount but **never added to the total**. Two values stay `null` / unverified by design — the Meteora DBC launch fee and the Orca Adaptive Fee cap — because no primary source confirms them; they are never guessed. |
 | `slippage.js` | **Verified slippage model** (`estimateSlippage`, `deriveReserves`, `buyBase`, `sellBase`, `sandwichRisk`, `rankVenues`). Constant-product estimate from derived reserves (`reserve_in_usd` split 50/50 — the API exposes no on-chain reserves); CLMM pools may slip less, pump.fun curves are rough (±2× on impact plausible). Dead pools (h24 ≤ −99% or reserve < $1) are gated: no slippage number into a rugged pool. |
 | `receipt.js` | **Verified post-trade receipt** (`fetchReceipt` / `buildReceipt`). Reads the transaction from public RPC, recovers actual in/out including the wSOL-wrap trap, fees paid (base + priority lamports), effective price vs the 1-minute candle at tx time, vs adjacent trades, and a heuristic sandwich check (public neighbour pattern only — Jito/private sandwiches are undetectable and the receipt says so). Falls back to a pasted transaction JSON for pruned txs. |
 | `.env.example` | States that no API key is required. |
@@ -97,19 +124,45 @@ Data: [CoinGecko / GeckoTerminal](https://www.geckoterminal.com/).
 - **Post-trade receipt** — test tx `2gihuZSn3HS2qkBpspfddg6cTeDiXZdvnCv3fSyZKyH6XQ2nniSTHaRjWhjG5ccKJ51NJPsbDVoBNwzrA9dazLLQ`: in 0.9603 SOL, out 12,071,047.889459 Equititties, fees 0.000105 SOL (5,000 base + 100,000 priority lamports), effective price $0.0000047539, +10.34% vs the 1-minute candle open at tx time, sandwich not detected (adjacent trades within ±1.9%).
 - **Clean checkout:** a fresh copy of this folder runs with the steps above only (verified 2026-12-08, zero page errors).
 
+## Re-verified after the UI rework (2026-12-09)
+
+Multi-view shell (Calculator / Venues / Receipt / Fees, hash-routed),
+terminal layout, market strip, canvas chart, rich pool rows — numbers
+unchanged. Old build vs new build, same live data, back-to-back:
+
+- **WIFSANTA/SOL:** $100 → $12.72, $10,000 → $9,408.31 — headlines
+  byte-identical old vs new (reserve $1,544.04 at check time).
+- **SOL/USDC:** $100 → $0.30 both builds; effective price $60.31 (old) vs
+  $60.55 (new) — live spot moved $60.13 → $60.37 between runs.
+- **Receipt test tx:** 0.9603 SOL in, 12,071,047.889459 out, both builds.
+- **Harness:** an earlier 38/38 round missed three layout bugs (chart
+  0px wide on desktop, oversized breakdown and fees tables). After CSS
+  fixes, a final independent re-check passed 22/22 (chart visible at
+  1024/1280/1440, tables inside their cards, mobile 390px, zero page
+  errors). One console 429 from the shared test-IP rate limit; the strip
+  and chart degrade to "—" / "unavailable" instead of faking numbers.
+- `fees.js`, `slippage.js`, `receipt.js`: zero diff. `demo-video.mp4`
+  untouched (no re-record — the UI is not final).
+
+Note: the fee table has 25 rows, not 26 — the "26 rows" in older docs
+overcounts by one (Network 4 + Jupiter 2 + Pump.fun 4 + PumpSwap 3 +
+Raydium 8 + Orca 2 + Meteora 2 = 25), verified by counting the entries
+in `fees.js`. The table renders every entry in `fees.js`; the hero chip
+and README now say 25.
+
 Known gap: the Jupiter quote-vs-fill cross-check could not run from the
 verification VM (quote-api.jup.ag unreachable there) — it is pending a
 machine with normal internet access and is not claimed as done.
 
 ## Screenshots
 
-![Full page — thin pump.fun pool, $100 buy, breakdown, warnings, receipt](screenshots/01-full-page.png)
+![Calculator — terminal layout: pool feed, price chart, trade panel; WIFSANTA/SOL $100 buy, true cost $12.72](screenshots/01-full-page.png)
 
-![Calculator — WIFSANTA/SOL pool, $100 buy](screenshots/02-top-calculator.png)
+![Venues — SOL/USDC compared across 4 venues, best effective price highlighted](screenshots/02-venues.png)
 
-![Breakdown — slippage, curve fee, conditional fees, total $12.78](screenshots/03-breakdown-venues-warnings.png)
+![Fees — full 25-row fee reference, grouped by venue](screenshots/03-fees.png)
 
-![Post-trade receipt — 0.9603 SOL in, 12,071,047.889459 tokens out](screenshots/04-receipt-methodology.png)
+![Receipt — test tx: 0.9603 SOL in, 12,071,047.889459 tokens out](screenshots/04-receipt.png)
 
 ## Disclaimer
 

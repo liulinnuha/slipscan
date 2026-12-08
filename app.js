@@ -3,6 +3,12 @@
  * Data: GeckoTerminal API v2, keyless, fetched directly from the browser:
  *   GET https://api.geckoterminal.com/api/v2/search/pools?query=...&network=solana
  *   GET https://api.geckoterminal.com/api/v2/networks/solana/pools/{address}
+ * Market strip: CoinGecko public API v3, keyless:
+ *   GET https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd&include_24hr_change=true
+ * On Vercel the strip calls the same-origin proxy /api/coingecko/...
+ * first (a serverless function holding the Analyst key server-side —
+ * the client never sees a key); if the proxy is absent (404 / network
+ * failure) it falls back to the public keyless endpoint above.
  * Throttled to ~1 request/second with a small in-memory cache (30 s TTL).
  * API errors show a "data unavailable" state; nothing is ever invented.
  *
@@ -14,12 +20,23 @@
  *   - slippage.js  -> window.estimateSlippage({ pool, tradeSizeUsd, direction }),
  *                     window.rankVenues, window.sandwichRisk
  *   - receipt.js   -> window.fetchReceipt(signature, opts)  (async)
+ *   - chart.js     -> window.renderPoolChart(address) (plain-canvas candles)
+ *   - router.js    -> hash routes #/calculator #/venues #/receipt #/fees
+ *
+ * Views: calculator (pool search + chart + trade panel + breakdown +
+ * warnings), venues (same-pair comparison), receipt, fees (reference
+ * table). All calculator element IDs are preserved; only the layout
+ * changed. Math and fee logic are untouched.
  */
 
 (function () {
   "use strict";
 
   var API_BASE = "https://api.geckoterminal.com/api/v2";
+  var CG_PROXY_BASE = "/api/coingecko"; // same-origin proxy (Vercel serverless fn, Analyst key server-side)
+  var CG_PUBLIC_BASE = "https://api.coingecko.com/api/v3"; // public API, keyless fallback
+  var cgProxyAbsent = false; // set once the proxy 404s / fails to connect, for the session
+  var STRIP_REFRESH_MS = 60000; // market strip refreshes ~once a minute
   var MIN_INTERVAL_MS = 1000; // ~1 req/s throttle (free-tier guidance)
   var CACHE_TTL_MS = 30000;   // GeckoTerminal Cache-Control max-age is 30 s
   var GECKO_POOL_URL = "https://www.geckoterminal.com/solana/pools/";
@@ -29,6 +46,10 @@
   var queue = Promise.resolve();
   var currentPool = null;      // GeckoTerminal pool object (attributes + relationships)
   var currentSearchPools = []; // pools from the last search, for the venue table
+  var searchWindow = "h24";    // m5 | h1 | h24 — time window for search rows
+  var lastVenueData = null;    // { ranked, unranked, size, dir } for sorting
+  var venueSort = { key: null, dir: 1 };
+  var stripLoaded = false;
 
   /* ---------- helpers ---------- */
 
@@ -140,8 +161,12 @@
   /* ---------- throttled, cached fetch ---------- */
 
   // Serialises requests and enforces MIN_INTERVAL_MS between starts.
+  // The leading .catch() keeps one failed fetch from poisoning the
+  // queue: without it a rejected queue makes every later fetch reject
+  // without ever running (the strip's fallback fetch can fail on a
+  // host with no proxy and no internet, which used to kill search).
   function throttledFetch(url) {
-    queue = queue.then(function () {
+    queue = queue.catch(function () {}).then(function () {
       var now = Date.now();
       var wait = MIN_INTERVAL_MS - (now - lastCallAt);
       return new Promise(function (resolve) { setTimeout(resolve, wait > 0 ? wait : 0); });
@@ -249,7 +274,68 @@
       ? fmtPct(a.price_change_percentage.h24) : "—";
     $("pool-source-link").href = GECKO_POOL_URL + poolAddress(pool);
     $("pool-summary").hidden = false;
+    if (typeof window.renderPoolChart === "function") window.renderPoolChart(poolAddress(pool));
     updateWarnings();
+  }
+
+  /* ---------- market strip ---------- */
+
+  // CoinGecko v3 market data, proxy-first: try the same-origin
+  // /api/coingecko/<path> proxy; a 404 or network failure means no proxy
+  // on this host, so remember that for the session and use the public
+  // keyless endpoint directly. Other proxy errors (e.g. upstream 429)
+  // surface as unavailable — never fake numbers, never a key in the client.
+  function fetchCgPublic(path) {
+    return cachedFetch(CG_PUBLIC_BASE + path);
+  }
+  function fetchCg(path) {
+    if (cgProxyAbsent) return fetchCgPublic(path);
+    return throttledFetch(CG_PROXY_BASE + path).then(function (res) {
+      if (res.status === 404) { cgProxyAbsent = true; return fetchCgPublic(path); }
+      if (!res.ok) throw new Error("CoinGecko proxy returned HTTP " + res.status);
+      return res.json();
+    }).catch(function (err) {
+      if (err && err.message && err.message.indexOf("CoinGecko proxy returned") === 0) throw err;
+      cgProxyAbsent = true; // network failure reaching the proxy: no proxy here
+      return fetchCgPublic(path);
+    });
+  }
+
+  // SOL price + 24h change from the CoinGecko public API v3 (keyless,
+  // GET /simple/price). Refreshes ~once a minute; the 30 s cache means
+  // each tick fetches fresh. No clean GeckoTerminal endpoint exists for
+  // total Solana DEX 24h volume, so that stat is omitted rather than
+  // invented. On any failure the strip shows "—" — never a fake number.
+  function loadMarketStrip() {
+    if (stripLoaded) return;
+    stripLoaded = true;
+    refreshMarketStrip();
+    setInterval(refreshMarketStrip, STRIP_REFRESH_MS);
+  }
+
+  function refreshMarketStrip() {
+    var priceEl = $("strip-sol-price"), changeEl = $("strip-sol-change"), srcEl = $("strip-status");
+    fetchCg("/simple/price?ids=solana&vs_currencies=usd&include_24hr_change=true").then(function (json) {
+      var s = json && json.solana;
+      if (s && s.usd != null) {
+        priceEl.textContent = fmtPrice(parseFloat(s.usd));
+        if (srcEl) srcEl.textContent = "CoinGecko · live";
+      } else {
+        priceEl.textContent = "—";
+      }
+      if (s && s.usd_24h_change != null) {
+        var v = parseFloat(s.usd_24h_change);
+        changeEl.textContent = (v > 0 ? "+" : "") + v.toFixed(2) + "%";
+        changeEl.classList.toggle("up", v >= 0);
+        changeEl.classList.toggle("down", v < 0);
+      } else {
+        changeEl.textContent = "—";
+      }
+    }).catch(function () {
+      priceEl.textContent = "—";
+      changeEl.textContent = "—";
+      if (srcEl) srcEl.textContent = "CoinGecko · unavailable";
+    });
   }
 
   // Venue comparison: rank by effective USD price after slippage + the
@@ -279,52 +365,99 @@
       var res = window.rankVenues(venues, size, dir);
       ranked = res.ranked;
       unranked = res.unranked;
-      // Carry the fee label/note onto the ranked rows for display.
+      // Carry the fee label/note/rate onto the ranked rows for display.
       ranked.forEach(function (r) {
         for (var i = 0; i < venues.length; i++) {
-          if (venues[i].attrs.address === r.address) { r.feeLabel = venues[i]._feeLabel; r.feeNote = venues[i]._feeNote; break; }
+          if (venues[i].attrs.address === r.address) { r.feeLabel = venues[i]._feeLabel; r.feeNote = venues[i]._feeNote; r.feeRate = venues[i].feeRate; break; }
         }
       });
     } else {
       unranked = pools.map(function (p) { return { dex: poolDexId(p) || "—", address: poolAddress(p), name: (p.attributes || {}).name, reason: "UNKNOWN_DEPTH" }; });
     }
 
-    ranked.forEach(function (r, i) {
+    lastVenueData = { ranked: ranked, unranked: unranked, size: size, dir: dir, note: extraNote || "" };
+    buildVenueRows();
+    $("venue-note").textContent = "Ranked at " + fmtUsd(size) + " (" + dir + "). Best = lowest effective price after slippage + venue fee." +
+      (extraNote ? " " + extraNote : "");
+  }
+
+  // Rebuilds venue rows from lastVenueData, applying the active sort.
+  // Default order is the rankVenues order (best first); sorting by a
+  // column re-orders the ranked rows, unranked rows always stay last.
+  function buildVenueRows() {
+    if (!lastVenueData) return;
+    var tbody = $("venue-rows");
+    tbody.innerHTML = "";
+    var ranked = lastVenueData.ranked.slice();
+    var bestAddr = ranked.length ? ranked[0].address : null;
+    if (venueSort.key) {
+      var k = venueSort.key, d = venueSort.dir;
+      var val = function (r) {
+        if (k === "price") return r.effectiveUsd;
+        if (k === "depth") return r.reserveUsd;
+        if (k === "volume") return r.h24VolumeUsd;
+        if (k === "fee") return r.feeRate;
+        return null;
+      };
+      ranked.sort(function (a, b) {
+        var va = val(a), vb = val(b);
+        if (va == null && vb == null) return 0;
+        if (va == null) return 1;
+        if (vb == null) return -1;
+        return (va - vb) * d;
+      });
+    }
+    ranked.forEach(function (r) {
       var tr = document.createElement("tr");
-      if (i === 0) {
-        tr.classList.add("best-row");
-      }
+      var isBest = r.address === bestAddr;
+      if (isBest) tr.classList.add("best-row");
       var tdVenue = document.createElement("td");
-      tdVenue.innerHTML = esc(r.dex) + (i === 0 ? ' <span class="best-tag">BEST</span>' : "");
+      tdVenue.innerHTML = esc(r.dex) + (isBest ? ' <span class="best-tag">BEST</span>' : "");
       var tdEff = document.createElement("td");
       tdEff.innerHTML = fmtPrice(r.effectiveUsd) + " USD" +
-        (r.flags && r.flags.length ? '<br><span class="est">' + esc(r.flags.join(" · ")) + "</span>" : "") +
-        (r.feeLabel ? '<br><span class="est">fee: ' + esc(r.feeLabel) + "</span>" : "");
+        (r.flags && r.flags.length ? '<br><span class="est">' + esc(r.flags.join(" · ")) + "</span>" : "");
       var tdDepth = document.createElement("td");
       tdDepth.textContent = r.reserveUsd != null ? fmtUsdShort(r.reserveUsd) + " USD" : "—";
       var tdVol = document.createElement("td");
       tdVol.textContent = (r.h24VolumeUsd != null && Number.isFinite(r.h24VolumeUsd)) ? fmtUsdShort(r.h24VolumeUsd) + " USD" : "—";
+      var tdFee = document.createElement("td");
+      tdFee.textContent = r.feeLabel || (r.feeRate != null ? (r.feeRate * 100).toFixed(2) + "%" : "—");
       var tdPool = document.createElement("td");
       tdPool.textContent = r.name || r.address;
-      tr.appendChild(tdVenue); tr.appendChild(tdEff); tr.appendChild(tdDepth); tr.appendChild(tdVol); tr.appendChild(tdPool);
+      tr.appendChild(tdVenue); tr.appendChild(tdEff); tr.appendChild(tdDepth); tr.appendChild(tdVol); tr.appendChild(tdFee); tr.appendChild(tdPool);
       tbody.appendChild(tr);
     });
-    unranked.forEach(function (u) {
+    lastVenueData.unranked.forEach(function (u) {
       var tr = document.createElement("tr");
       var tdVenue = document.createElement("td"); tdVenue.textContent = u.dex;
       var tdEff = document.createElement("td");
       tdEff.innerHTML = '<span class="badge-unverified">depth unknown</span>';
       var tdDepth = document.createElement("td"); tdDepth.textContent = "—";
       var tdVol = document.createElement("td"); tdVol.textContent = "—";
+      var tdFee = document.createElement("td"); tdFee.textContent = "—";
       var tdPool = document.createElement("td");
       tdPool.textContent = (u.name || u.address) + " — trade at your own risk";
-      tr.appendChild(tdVenue); tr.appendChild(tdEff); tr.appendChild(tdDepth); tr.appendChild(tdVol); tr.appendChild(tdPool);
+      tr.appendChild(tdVenue); tr.appendChild(tdEff); tr.appendChild(tdDepth); tr.appendChild(tdVol); tr.appendChild(tdFee); tr.appendChild(tdPool);
       tbody.appendChild(tr);
     });
-    $("venue-note").textContent = "Ranked at " + fmtUsd(size) + " (" + dir + "), best = lowest effective price after slippage + venue fee. " +
-      "Venues with unknown depth are listed, never ranked. " +
-      "Meteora rows exclude the pool fee (pool-dependent)." +
-      (extraNote ? " " + extraNote : "");
+    // Sort indicators on the headers.
+    document.querySelectorAll("#venue-table th[data-sort]").forEach(function (th) {
+      var on = th.getAttribute("data-sort") === venueSort.key;
+      th.setAttribute("aria-sort", on ? (venueSort.dir === 1 ? "ascending" : "descending") : "none");
+      th.classList.toggle("sorted", on);
+    });
+  }
+
+  // Rich pool rows: pair + venue badge, price, % change, volume,
+  // liquidity, market cap — one row per pool, one action (select).
+  // Window tabs (5m/1h/24h) re-render the same pools from the data
+  // already fetched; no extra request.
+  function windowStats(a) {
+    var chg = a.price_change_percentage || {};
+    var vol = a.volume_usd || {};
+    if (searchWindow === "m5") return { change: chg.m5, volume: vol.m5 };
+    if (searchWindow === "h1") return { change: chg.h1, volume: vol.h1 };
+    return { change: chg.h24, volume: vol.h24 };
   }
 
   function renderSearchResults(pools) {
@@ -332,25 +465,34 @@
     ul.innerHTML = "";
     pools.forEach(function (pool) {
       var a = pool.attributes || {};
+      var w = windowStats(a);
       var li = document.createElement("li");
       var btn = document.createElement("button");
       btn.type = "button";
-      btn.innerHTML = esc(a.name || poolAddress(pool)) +
-        '<span class="result-meta">' + esc(poolDexId(pool) || "") +
-        (a.base_token_price_usd != null ? " · " + esc(fmtUsd(a.base_token_price_usd)) + " USD" : "") +
-        (a.reserve_in_usd != null ? " · depth " + esc(fmtUsdShort(a.reserve_in_usd)) + " USD" : "") + "</span>";
+      var chgTxt = w.change != null ? ((parseFloat(w.change) > 0 ? "+" : "") + fmtPct(w.change)) : "—";
+      var chgCls = w.change != null ? (parseFloat(w.change) >= 0 ? "chg-up" : "chg-down") : "";
+      btn.innerHTML =
+        '<span class="result-top"><span class="result-name">' + esc(a.name || poolAddress(pool)) + '</span>' +
+        '<span class="result-venue">' + esc(poolDexId(pool) || "") + '</span></span>' +
+        '<span class="result-grid">' +
+        '<span class="result-cell"><span class="result-k">Price</span><span class="result-v">' + esc(a.base_token_price_usd != null ? fmtPrice(a.base_token_price_usd) : "—") + '</span></span>' +
+        '<span class="result-cell"><span class="result-k">' + esc(searchWindow) + '</span><span class="result-v ' + chgCls + '">' + esc(chgTxt) + '</span></span>' +
+        '<span class="result-cell"><span class="result-k">Volume</span><span class="result-v">' + esc(w.volume != null ? fmtUsdShort(w.volume) : "—") + '</span></span>' +
+        '<span class="result-cell"><span class="result-k">Liquidity</span><span class="result-v">' + esc(a.reserve_in_usd != null ? fmtUsdShort(a.reserve_in_usd) : "—") + '</span></span>' +
+        '<span class="result-cell"><span class="result-k">Mcap</span><span class="result-v">' + esc(a.market_cap_usd != null ? fmtUsdShort(a.market_cap_usd) : (a.fdv_usd != null ? fmtUsdShort(a.fdv_usd) : "—")) + '</span></span>' +
+        '</span>';
       btn.addEventListener("click", function () {
         $("pool-address").value = poolAddress(pool);
         renderPool(pool);
         loadVenueTableForPool(pool, currentTradeSize(), $("direction").value);
-        setStatus($("calc-status"), "Pool selected: " + (a.name || poolAddress(pool)) + ". Enter a trade size and calculate.");
+        setStatus($("calc-status"), "Pool selected: " + (a.name || poolAddress(pool)) + ".");
       });
       li.appendChild(btn);
       ul.appendChild(li);
     });
     if (!pools.length) {
       var li = document.createElement("li");
-      li.textContent = "No Solana pools found for that search.";
+      li.textContent = "No Solana pools found.";
       ul.appendChild(li);
     }
   }
@@ -380,20 +522,20 @@
     // Pump.fun pool shows the condition, never a silent charge.
     if (dex === "pump-fun") {
       setWarning("warn-block0", "applies",
-        "May apply to this pool (Pump.fun): +1% in the coin's creation block, non-creator wallets only; coins created before the 27 Nov 2026 upgrade are exempt. Check the pool age — the fee is NOT added to the total unless the trade is in the creation block.");
+        "May apply — +1% in the creation block, non-creator wallets only. Not in the total.");
     } else {
-      setWarning("warn-block0", "clear", "Does not apply — this is not a Pump.fun pool.");
+      setWarning("warn-block0", "clear", "Does not apply — not a Pump.fun pool.");
     }
 
     // Raydium fee-vault migration: a warning, not a cost. Legacy addresses
     // rejected 21 Dec 2026 13:00 UTC; SDK >= 0.2.88-alpha required.
     if (dex === "raydium" && name.indexOf("launchlab") !== -1) {
       setWarning("warn-raydium", "applies",
-        "Applies to this pool (Raydium LaunchLab): legacy fee-vault addresses are REJECTED from 21 Dec 2026 13:00 UTC; SDK >= 0.2.88-alpha required. Fee rates did NOT change — this is a breakage risk, not a cost.");
+        "Applies — legacy fee-vaults rejected from 21 Dec 2026 13:00 UTC. Fees unchanged.");
     } else if (dex === "raydium") {
-      setWarning("warn-raydium", "clear", "Does not appear to be a LaunchLab pool.");
+      setWarning("warn-raydium", "clear", "Not a LaunchLab pool.");
     } else {
-      setWarning("warn-raydium", "clear", "Does not apply — this is not a Raydium pool.");
+      setWarning("warn-raydium", "clear", "Does not apply — not a Raydium pool.");
     }
 
     // Sandwich: heuristic score from the slippage module (pool data only).
@@ -401,18 +543,18 @@
       var s = window.sandwichRisk(a);
       var state = s.band === "LOW" ? "clear" : (s.band === "ELEVATED" ? "unknown" : "applies");
       setWarning("warn-sandwich", state,
-        "Sandwich-risk estimate (heuristic): " + s.score + "/100 — " + s.band +
+        s.score + "/100 — " + s.band +
         (s.signals.length ? " (" + s.signals.join("; ") + ")." : ".") +
-        " A LOW score does NOT mean safe: private bundles / Jito activity are invisible to this API.");
+        " Low does NOT mean safe.");
     } else {
       setWarning("warn-sandwich", "unknown",
-        "Not assessed — sandwich indicator is pending the verified slippage module." +
-        (a.reserve_in_usd != null ? " Pool depth: " + fmtUsdShort(a.reserve_in_usd) + " USD (GeckoTerminal)." : ""));
+        "Not assessed." +
+        (a.reserve_in_usd != null ? " Depth: " + fmtUsdShort(a.reserve_in_usd) + " USD." : ""));
     }
 
     // Failure-rate context: informational, no per-pool figure in this build.
     setWarning("warn-failure", "unknown",
-      "Context only — a material share of Solana transactions fail, most often from slippage. A failed swap still costs its priority fee.");
+      "Context only — failed swaps still cost the priority fee.");
   }
 
   /* ---------- breakdown / calculation ---------- */
@@ -562,8 +704,8 @@
 
   function calculate() {
     var size = parseFloat($("trade-size").value);
-    if (!currentPool) { setStatus($("calc-status"), "Select a pool first (search, or paste a pool address).", true); return; }
-    if (!(size > 0)) { setStatus($("calc-status"), "Enter a trade size greater than 0 USD.", true); return; }
+    if (!currentPool) { setStatus($("calc-status"), "Select a pool first.", true); return; }
+    if (!(size > 0)) { setStatus($("calc-status"), "Enter a size over $0.", true); return; }
 
     var venue = $("venue").value;
     var dex = poolDexId(currentPool);
@@ -600,37 +742,56 @@
     updateWarnings();
     setStatus($("calc-status"),
       slippage.status === "ok"
-        ? "Calculated from live GeckoTerminal pool data. Conditional fees (creation-block, app-only, referral) are shown but not in the total."
-        : "Calculated with unknown rows — " + (slippage.note || "slippage could not be estimated") + " No total is shown.");
+        ? "Live GeckoTerminal data. Conditional fees shown, not in the total."
+        : "Unknown rows — " + (slippage.note || "slippage could not be estimated") + ". No total shown.");
   }
 
-  /* ---------- methodology fee list ---------- */
+  /* ---------- fee reference table (Fees view) ---------- */
 
+  // Grouped table: venue | fee | value | applies | source | status.
+  // Renders into <tbody id="methodology-fees"> — same ID as before,
+  // same FEES data, table instead of a prose list.
   function renderMethodologyFees() {
-    var ul = $("methodology-fees");
-    ul.innerHTML = "";
-    if (!window.FEES) { ul.innerHTML = "<li>Fee config (fees.js) failed to load.</li>"; return; }
+    var tb = $("methodology-fees");
+    tb.innerHTML = "";
+    if (!window.FEES) { tb.innerHTML = "<tr><td colspan='6'>Fee config (fees.js) failed to load.</td></tr>"; return; }
     var net = window.FEES.network || {};
-    Object.keys(net).forEach(function (k) { addFeeLi(ul, "Network", net[k]); });
-    if (window.FEES.jupiter) {
-      (window.FEES.jupiter.fees || []).forEach(function (f) { addFeeLi(ul, "Jupiter", f); });
-    }
+    addFeeGroup(tb, "Network", Object.keys(net).map(function (k) { return net[k]; }));
+    if (window.FEES.jupiter) addFeeGroup(tb, "Jupiter", window.FEES.jupiter.fees || []);
     Object.keys(window.FEES.venues || {}).forEach(function (vk) {
       var v = window.FEES.venues[vk];
-      (v.fees || []).forEach(function (f) { addFeeLi(ul, v.name, f); });
+      addFeeGroup(tb, v.name, v.fees || []);
     });
-    function addFeeLi(ulEl, group, fee) {
-      var li = document.createElement("li");
+    function addFeeGroup(tbEl, group, fees) {
+      if (!fees.length) return;
+      var gr = document.createElement("tr");
+      gr.className = "fee-group";
+      var gtd = document.createElement("td");
+      gtd.colSpan = 6;
+      gtd.textContent = group;
+      gr.appendChild(gtd);
+      tbEl.appendChild(gr);
+      fees.forEach(function (fee) { addFeeRow(tbEl, group, fee); });
+    }
+    function addFeeRow(tbEl, group, fee) {
+      var tr = document.createElement("tr");
       var display = (typeof window.feeDisplayText === "function") ? window.feeDisplayText(fee) : String(fee.value);
       var verified = fee.status === "VERIFIED";
-      li.innerHTML = "<strong>" + esc(group) + " — " + esc(fee.label) + ":</strong> " +
-        esc(display) + " " +
-        (verified ? "<span class='badge-ok'>verified</span> " : "<span class='badge-unverified'>" + esc((fee.status || "unverified").toLowerCase()) + "</span> ") +
-        "Source: " + (fee.url
-          ? '<a href="' + esc(fee.url) + '" target="_blank" rel="noopener">' + esc(fee.source) + "</a>"
-          : esc(fee.source)) + ". " + esc(fee.applies || "") +
-        (fee.note ? " " + esc(fee.note) : "");
-      ulEl.appendChild(li);
+      var tdGroup = document.createElement("td"); tdGroup.textContent = group;
+      var tdLabel = document.createElement("td"); tdLabel.textContent = fee.label;
+      var tdValue = document.createElement("td"); tdValue.textContent = display;
+      var tdApplies = document.createElement("td"); tdApplies.textContent = fee.applies || "";
+      var tdSource = document.createElement("td");
+      tdSource.innerHTML = fee.url
+        ? '<a href="' + esc(fee.url) + '" target="_blank" rel="noopener">' + esc(fee.source) + "</a>"
+        : esc(fee.source);
+      var tdStatus = document.createElement("td");
+      tdStatus.innerHTML = verified ? "<span class='badge-ok'>verified</span>"
+        : "<span class='badge-unverified'>" + esc((fee.status || "unverified").toLowerCase()) + "</span>";
+      if (fee.note) tdApplies.textContent += " " + fee.note;
+      tr.appendChild(tdGroup); tr.appendChild(tdLabel); tr.appendChild(tdValue);
+      tr.appendChild(tdApplies); tr.appendChild(tdSource); tr.appendChild(tdStatus);
+      tbEl.appendChild(tr);
     }
   }
 
@@ -639,7 +800,7 @@
   function onReceiptSubmit(e) {
     e.preventDefault();
     var sig = $("tx-signature").value.trim();
-    if (!sig) { setStatus($("receipt-status"), "Paste a Solana transaction signature first.", true); return; }
+    if (!sig) { setStatus($("receipt-status"), "Paste a signature first.", true); return; }
     setStatus($("receipt-status"), "Fetching receipt…");
     var opts = {};
     var rpcUrl = $("receipt-rpc-url") ? $("receipt-rpc-url").value.trim() : "";
@@ -706,10 +867,7 @@
         }
         $("receipt-other-out").textContent = other;
         $("receipt-limitations").textContent =
-          "Honest limits: no original quote exists on-chain (paste your expected output for a true vs-quoted check). " +
-          "Sandwich check is a heuristic — private-order-flow / Jito-bundle sandwiches leave no public neighbour pattern and are NOT detectable. " +
-          "Multi-hop routes: net in/out is exact; per-leg prices are reconstructed and may be ambiguous. " +
-          "Old transactions may be pruned from public RPCs — paste the transaction JSON instead (see README). " +
+          "Limits: no on-chain quote (paste expected out for vs-quoted). Sandwich check is heuristic — Jito/private flow is invisible. " +
           (r.sandwichEvidence ? "Sandwich evidence: " + r.sandwichEvidence : "");
         $("receipt-result").hidden = false;
         setStatus($("receipt-status"), r.source ? "Source: " + r.source + ". " + (d.output && d.output.pool ? "Output-token pool used: " + d.output.pool + "." : "") : "Receipt ready.");
@@ -727,7 +885,7 @@
 
   $("search-btn").addEventListener("click", function () {
     var q = $("token-search").value.trim();
-    if (!q) { setStatus($("calc-status"), "Type a token name or symbol to search.", true); return; }
+    if (!q) { setStatus($("calc-status"), "Type a token to search.", true); return; }
     setStatus($("calc-status"), "Searching GeckoTerminal…");
     searchPools(q).then(function (pools) {
       currentSearchPools = pools;
@@ -735,7 +893,7 @@
       // Venue comparison is per selected pool (same token pair), not per
       // search: a symbol search returns impostor tokens. It renders when
       // a pool is picked.
-      setStatus($("calc-status"), pools.length ? pools.length + " pool(s) found. Pick one to calculate." : "No Solana pools found for that search.", !pools.length);
+      setStatus($("calc-status"), pools.length ? pools.length + " pools — pick one." : "No pools found.", !pools.length);
     }).catch(function (err) {
       setStatus($("calc-status"), "Search unavailable: " + err.message + " — data unavailable, please retry.", true);
     });
@@ -763,5 +921,52 @@
   $("calc-form").addEventListener("submit", function (e) { e.preventDefault(); calculate(); });
   $("receipt-form").addEventListener("submit", onReceiptSubmit);
 
+  // Size presets: one click fills the trade size.
+  document.querySelectorAll(".size-presets [data-size]").forEach(function (b) {
+    b.addEventListener("click", function () { $("trade-size").value = b.getAttribute("data-size"); });
+  });
+
+  // Search window tabs (5m/1h/24h): re-render the last search, no refetch.
+  document.querySelectorAll("[data-window]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      searchWindow = b.getAttribute("data-window");
+      document.querySelectorAll("[data-window]").forEach(function (x) {
+        var on = x === b;
+        x.classList.toggle("active", on);
+        x.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      renderSearchResults(currentSearchPools);
+    });
+  });
+
+  // Venue table sorting: click a sortable header to sort, click again
+  // to reverse, third click clears back to ranked order.
+  document.querySelectorAll("#venue-table th[data-sort]").forEach(function (th) {
+    var sort = function () {
+      var key = th.getAttribute("data-sort");
+      if (venueSort.key === key) {
+        if (venueSort.dir === 1) venueSort.dir = -1;
+        else { venueSort.key = null; venueSort.dir = 1; }
+      } else { venueSort.key = key; venueSort.dir = 1; }
+      buildVenueRows();
+    };
+    th.addEventListener("click", sort);
+    th.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sort(); } });
+  });
+
+  // Venues view: re-rank the selected pool at the view's size/direction.
+  var venueCompareBtn = $("venue-compare");
+  if (venueCompareBtn) {
+    venueCompareBtn.addEventListener("click", function () {
+      if (!currentPool) { $("venue-note").textContent = "No pool selected."; return; }
+      var s = parseFloat($("venue-size").value);
+      loadVenueTableForPool(currentPool, (s > 0) ? s : 100, $("venue-direction").value);
+    });
+  }
+
+  // Router hook: the Venues view needs the selected pool.
+  window.getCurrentPool = function () { return currentPool; };
+
   renderMethodologyFees();
+  loadMarketStrip();
 })();
