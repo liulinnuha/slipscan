@@ -179,16 +179,47 @@ input::placeholder { color: var(--faint); }
 .btn-secondary:hover { border-color: var(--accent); }
 .btn:disabled { opacity: 0.55; cursor: wait; transform: none; }
 
-.search-results { list-style: none; margin: 10px 0 0; padding: 0; }
+/* ---- Pool search dropdown (Select2-style) ---- */
+/* The results list is an absolutely-positioned panel under the search
+   row: it overlays the page, never stretches it, and scrolls internally. */
+.search-wrap { position: relative; }
+.search-results {
+  list-style: none; margin: 0; padding: 4px;
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 30;
+  display: none; max-height: 300px; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--bg-elev);
+  border: 1px solid var(--card-border-strong); border-radius: var(--radius-sm);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+.search-results.open { display: block; }
 .search-results li { border-bottom: 1px solid var(--card-border); }
 .search-results li:last-child { border-bottom: 0; }
 .search-results button {
   display: block; width: 100%; text-align: left;
   background: none; border: 0; color: var(--text);
-  font: inherit; padding: 11px 8px; cursor: pointer; border-radius: 8px;
+  font: inherit; padding: 12px 10px; min-height: 44px; cursor: pointer; border-radius: 8px;
 }
 .search-results button:hover, .search-results button:focus-visible { color: var(--accent); background: rgba(255, 255, 255, 0.03); }
-.search-results .result-meta { color: var(--faint); font-size: 0.85rem; display: block; }
+.search-results li.highlighted > button { color: var(--accent); background: rgba(20, 241, 149, 0.12); }
+.search-results .search-state { padding: 12px 10px; color: var(--muted); }
+.search-results .search-state.error { color: var(--danger); }
+
+/* Compact selected-pool chip: pair + venue + price, with a Change action. */
+.selected-pool {
+  display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center;
+  margin-top: 10px; padding: 10px 12px;
+  background: rgba(20, 241, 149, 0.08); border: 1px solid rgba(20, 241, 149, 0.35);
+  border-radius: var(--radius-sm);
+}
+.selected-pool[hidden] { display: none; }
+.selected-pair { font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
+.selected-price { font-family: var(--mono); font-weight: 600; }
+.selected-pool button {
+  margin-left: auto; font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer;
+  background: transparent; color: var(--accent);
+  border: 1px solid rgba(20, 241, 149, 0.4); border-radius: 999px; padding: 5px 12px;
+}
+.selected-pool button:hover { background: var(--accent-dim); }
 
 .pool-summary { border-top: 1px solid var(--card-border); margin-top: 18px; padding-top: 16px; }
 .pool-title { margin: 0 0 12px; font-size: 1.05rem; }
@@ -401,6 +432,10 @@ tr.best-row td {
   .col-warnings .warning-list { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 1023px) {
+  /* Named grid areas only exist in the >=1024px template; below that
+     the names make Chromium stack all five cards in one cell (verified
+     on the base commit too). Auto placement stacks them in DOM order. */
+  .col-feed, .col-chart, .col-trade, .col-breakdown, .col-warnings { grid-area: auto; }
   .calc-layout .card { margin-bottom: 20px; }
 }
 .card-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
@@ -424,7 +459,6 @@ tr.best-row td {
 .size-presets button:hover { color: var(--text); border-color: var(--accent); }
 
 /* ---- Rich pool rows (row = decision unit) ---- */
-.search-results button { padding: 12px 10px; }
 .result-top { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
 .result-name { font-weight: 700; overflow-wrap: anywhere; }
 .result-venue {
@@ -500,6 +534,8 @@ tr.fee-group td {
   .strip-src { margin-left: 0; }
   .hero { padding-top: 28px; }
   .venue-controls .btn { width: 100%; }
+  /* Search dropdown: full container width, capped height, internal scroll. */
+  .search-results { max-height: 260px; }
   /* Fees table keeps its old internal-scroll floor on phones instead
      of squeezing the fixed columns into 326px. */
   .table-scroll table.fee-table { min-width: 720px; }

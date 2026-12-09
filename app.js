@@ -46,6 +46,8 @@
   var queue = Promise.resolve();
   var currentPool = null;      // GeckoTerminal pool object (attributes + relationships)
   var currentSearchPools = []; // pools from the last search, for the venue table
+  var lastRenderedPools = [];  // pools backing the rows currently in #search-results
+  var highlightedIndex = -1;   // index into lastRenderedPools of the highlighted dropdown row
   var searchWindow = "h24";    // m5 | h1 | h24 — time window for search rows
   var lastVenueData = null;    // { ranked, unranked, size, dir } for sorting
   var venueSort = { key: null, dir: 1 };
@@ -460,13 +462,113 @@
     return { change: chg.h24, volume: vol.h24 };
   }
 
+  /* ---------- search dropdown (Select2-style) ---------- */
+  // #search-results is an absolutely-positioned panel under the search
+  // row: open/close only toggles a class, so the page never reflows.
+  // Loading, empty and error states render as <li> items inside the
+  // same list. Rows are <li data-pool-index> with class "highlighted"
+  // on the active row; selection drives the existing renderPool path.
+  function openSearchDropdown() {
+    $("search-results").classList.add("open");
+    $("token-search").setAttribute("aria-expanded", "true");
+  }
+  function closeSearchDropdown() {
+    var ul = $("search-results");
+    ul.classList.remove("open");
+    $("token-search").setAttribute("aria-expanded", "false");
+    ul.querySelectorAll("li.highlighted").forEach(function (li) {
+      li.classList.remove("highlighted");
+      li.setAttribute("aria-selected", "false");
+    });
+    highlightedIndex = -1;
+  }
+  function isSearchDropdownOpen() {
+    return $("search-results").classList.contains("open");
+  }
+  function searchRowItems() {
+    return Array.prototype.slice.call(
+      $("search-results").querySelectorAll("li[data-pool-index]"));
+  }
+  function setHighlight(i) {
+    var items = searchRowItems();
+    items.forEach(function (li, idx) {
+      var on = idx === i;
+      li.classList.toggle("highlighted", on);
+      li.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    highlightedIndex = i;
+    var li = items[i];
+    // Keeps the highlighted row visible inside the panel's own scroll.
+    if (li && typeof li.scrollIntoView === "function") li.scrollIntoView({ block: "nearest" });
+  }
+  function moveHighlight(dir) {
+    var items = searchRowItems();
+    if (!items.length) return;
+    var next;
+    if (highlightedIndex < 0) next = dir > 0 ? 0 : items.length - 1;
+    else next = highlightedIndex + dir;
+    if (next < 0) next = items.length - 1;
+    if (next >= items.length) next = 0;
+    setHighlight(next);
+  }
+  // One-line state rows inside the dropdown (loading / empty / error).
+  function renderSearchState(kind) {
+    var ul = $("search-results");
+    ul.innerHTML = "";
+    highlightedIndex = -1;
+    lastRenderedPools = [];
+    var li = document.createElement("li");
+    li.className = "search-state" + (kind === "error" ? " error" : "");
+    li.textContent = kind === "loading" ? "Searching…"
+      : kind === "error" ? "Search unavailable — retry."
+      : "No Solana pools found.";
+    ul.appendChild(li);
+  }
+  // Compact selected state: pair + venue + price, with a Change action
+  // that reopens the dropdown with the last results.
+  function renderSelectedPool(pool) {
+    var a = pool.attributes || {};
+    var el = $("selected-pool");
+    el.innerHTML =
+      '<span class="selected-pair">' + esc(a.name || poolAddress(pool)) + '</span>' +
+      '<span class="result-venue">' + esc(poolDexId(pool) || "") + '</span>' +
+      '<span class="selected-price">' +
+        esc(a.base_token_price_usd != null ? fmtPrice(a.base_token_price_usd) : "—") + '</span>' +
+      '<button type="button">Change</button>';
+    el.hidden = false;
+    el.querySelector("button").addEventListener("click", function () {
+      var input = $("token-search");
+      input.focus();
+      if (currentSearchPools.length) {
+        renderSearchResults(currentSearchPools);
+        openSearchDropdown();
+      }
+    });
+  }
+  // Shared selection path for click and keyboard: pool -> renderPool +
+  // chart + venues, exactly as the old row click did.
+  function selectSearchPool(pool) {
+    var a = pool.attributes || {};
+    $("pool-address").value = poolAddress(pool);
+    renderPool(pool);
+    loadVenueTableForPool(pool, currentTradeSize(), $("direction").value);
+    setStatus($("calc-status"), "Pool selected: " + (a.name || poolAddress(pool)) + ".");
+    renderSelectedPool(pool);
+    closeSearchDropdown();
+  }
+
   function renderSearchResults(pools) {
     var ul = $("search-results");
     ul.innerHTML = "";
-    pools.forEach(function (pool) {
+    highlightedIndex = -1;
+    lastRenderedPools = pools || [];
+    pools.forEach(function (pool, idx) {
       var a = pool.attributes || {};
       var w = windowStats(a);
       var li = document.createElement("li");
+      li.setAttribute("data-pool-index", String(idx));
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", "false");
       var btn = document.createElement("button");
       btn.type = "button";
       var chgTxt = w.change != null ? ((parseFloat(w.change) > 0 ? "+" : "") + fmtPct(w.change)) : "—";
@@ -481,20 +583,12 @@
         '<span class="result-cell"><span class="result-k">Liquidity</span><span class="result-v">' + esc(a.reserve_in_usd != null ? fmtUsdShort(a.reserve_in_usd) : "—") + '</span></span>' +
         '<span class="result-cell"><span class="result-k">Mcap</span><span class="result-v">' + esc(a.market_cap_usd != null ? fmtUsdShort(a.market_cap_usd) : (a.fdv_usd != null ? fmtUsdShort(a.fdv_usd) : "—")) + '</span></span>' +
         '</span>';
-      btn.addEventListener("click", function () {
-        $("pool-address").value = poolAddress(pool);
-        renderPool(pool);
-        loadVenueTableForPool(pool, currentTradeSize(), $("direction").value);
-        setStatus($("calc-status"), "Pool selected: " + (a.name || poolAddress(pool)) + ".");
-      });
+      btn.addEventListener("click", function () { selectSearchPool(pool); });
+      btn.addEventListener("mouseenter", function () { setHighlight(idx); });
       li.appendChild(btn);
       ul.appendChild(li);
     });
-    if (!pools.length) {
-      var li = document.createElement("li");
-      li.textContent = "No Solana pools found.";
-      ul.appendChild(li);
-    }
+    if (!pools.length) renderSearchState("empty");
   }
 
   function currentTradeSize() {
@@ -887,20 +981,76 @@
     var q = $("token-search").value.trim();
     if (!q) { setStatus($("calc-status"), "Type a token to search.", true); return; }
     setStatus($("calc-status"), "Searching GeckoTerminal…");
+    renderSearchState("loading");
+    openSearchDropdown();
     searchPools(q).then(function (pools) {
       currentSearchPools = pools;
       renderSearchResults(pools);
+      openSearchDropdown();
       // Venue comparison is per selected pool (same token pair), not per
       // search: a symbol search returns impostor tokens. It renders when
       // a pool is picked.
       setStatus($("calc-status"), pools.length ? pools.length + " pools — pick one." : "No pools found.", !pools.length);
     }).catch(function (err) {
+      renderSearchState("error");
+      openSearchDropdown();
       setStatus($("calc-status"), "Search unavailable: " + err.message + " — data unavailable, please retry.", true);
     });
   });
 
+  // Keyboard nav: ArrowUp/Down move the highlight (opening the dropdown
+  // with the last results if closed), Enter selects the highlighted row
+  // or searches, Escape closes.
   $("token-search").addEventListener("keydown", function (e) {
-    if (e.key === "Enter") { e.preventDefault(); $("search-btn").click(); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!isSearchDropdownOpen()) {
+        if (!currentSearchPools.length) return;
+        renderSearchResults(currentSearchPools);
+        openSearchDropdown();
+      }
+      moveHighlight(e.key === "ArrowDown" ? 1 : -1);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (isSearchDropdownOpen() && highlightedIndex >= 0 && lastRenderedPools[highlightedIndex]) {
+        selectSearchPool(lastRenderedPools[highlightedIndex]);
+      } else {
+        $("search-btn").click();
+      }
+    } else if (e.key === "Escape") {
+      if (isSearchDropdownOpen()) { e.preventDefault(); closeSearchDropdown(); }
+    }
+  });
+
+  // Clicking / focusing the input reopens the dropdown with the last
+  // results; typing a new query closes it (stale results, search again).
+  // Click is needed as well as focus: an already-focused input fires no
+  // focus event when clicked again (e.g. right after a selection).
+  $("token-search").addEventListener("focus", function () {
+    if (currentSearchPools.length) {
+      renderSearchResults(currentSearchPools);
+      openSearchDropdown();
+    }
+  });
+  $("token-search").addEventListener("click", function () {
+    if (currentSearchPools.length) {
+      renderSearchResults(currentSearchPools);
+      openSearchDropdown();
+    }
+  });
+  $("token-search").addEventListener("input", function () {
+    closeSearchDropdown();
+  });
+
+  // Outside click/tap and Escape close the dropdown.
+  document.addEventListener("click", function (e) {
+    if (!e.target || !e.target.closest) return;
+    if (!e.target.closest(".search-wrap") && !e.target.closest("#selected-pool")) {
+      closeSearchDropdown();
+    }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeSearchDropdown();
   });
 
   $("pool-address").addEventListener("change", function () {
@@ -911,6 +1061,7 @@
       if (!pool) { setStatus($("calc-status"), "Pool not found for that address.", true); return; }
       currentSearchPools = [pool];
       renderPool(pool);
+      renderSelectedPool(pool);
       loadVenueTableForPool(pool, currentTradeSize(), $("direction").value);
       setStatus($("calc-status"), "Pool loaded: " + ((pool.attributes || {}).name || addr) + ".");
     }).catch(function (err) {

@@ -61,10 +61,14 @@
         <section id="calculator" class="card col-feed" aria-labelledby="calc-heading">
           <h2 id="calc-heading">Pool</h2>
           <div class="field">
-            <div class="search-row">
-              <input id="token-search" type="search" placeholder="Search token or paste pool address" autocomplete="off">
-              <button type="button" id="search-btn" class="btn btn-secondary">Search</button>
+            <div class="search-wrap">
+              <div class="search-row">
+                <input id="token-search" type="search" placeholder="Search token or paste pool address" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
+                <button type="button" id="search-btn" class="btn btn-secondary">Search</button>
+              </div>
+              <ul id="search-results" class="search-results" role="listbox" aria-live="polite"></ul>
             </div>
+            <div id="selected-pool" class="selected-pool" hidden></div>
             <input id="pool-address" type="text" placeholder="Pool address (Solana)" spellcheck="false" autocomplete="off" aria-label="Pool address">
           </div>
           <div class="window-tabs" role="group" aria-label="Time window">
@@ -72,7 +76,6 @@
             <button type="button" data-window="h1">1h</button>
             <button type="button" data-window="h24" class="active" aria-pressed="true">24h</button>
           </div>
-          <ul id="search-results" class="search-results" aria-live="polite"></ul>
         </section>
 
         <!-- Trade panel -->
