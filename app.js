@@ -5,10 +5,11 @@
  *   GET https://api.geckoterminal.com/api/v2/networks/solana/pools/{address}
  * Market strip: CoinGecko public API v3, keyless:
  *   GET https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd&include_24hr_change=true
- * On Vercel the strip calls the same-origin proxy /api/coingecko/...
- * first (a serverless function holding the Analyst key server-side —
- * the client never sees a key); if the proxy is absent (404 / network
- * failure) it falls back to the public keyless endpoint above.
+ * On Vercel the strip calls the same-origin proxy
+ * `GET /api/coingecko/simple/price?...` first (a serverless function
+ * holding the Analyst key server-side — the client never sees a key);
+ * if the proxy is absent (404 / network failure) it falls back to the
+ * public keyless endpoint above.
  * Throttled to ~1 request/second with a small in-memory cache (30 s TTL).
  * API errors show a "data unavailable" state; nothing is ever invented.
  *

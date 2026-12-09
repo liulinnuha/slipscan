@@ -70,11 +70,12 @@ onchain pool data:
   GeckoTerminal endpoint exists for total Solana DEX 24h volume, so the
   strip omits it rather than showing a partial sum.
 - **Proxy first on Vercel, keyless fallback elsewhere.** The client calls
-  the same-origin proxy `GET /api/coingecko/<upstream-path>?<query>`; if
+  the same-origin proxy `GET /api/coingecko/simple/price?<query>`; if
   it 404s or fails to connect (no proxy on this host), the client uses
   the public keyless endpoint above directly for the rest of the session.
-  The proxy is a serverless function in `api/coingecko/[...slug].js` that forwards to
-  `https://pro-api.coingecko.com/api/v3/<upstream-path>?<query>` with
+  The proxy is a serverless function in `api/coingecko/simple/price.js`
+  that forwards to
+  `https://pro-api.coingecko.com/api/v3/simple/price?<query>` with
   header `x-cg-pro-api-key` read from the `COINGECKO_API_KEY`
   environment variable. The key lives server-side only — the client
   never contains it, and the deployed site needs no other setup.
